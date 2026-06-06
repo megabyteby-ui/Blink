@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+    <title>Feeder Control Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', 'Monaco', monospace;
+            background: linear-gradient(135deg, #1e1f1c 0%, #272822 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #f8f8f2;
+        }
+        .dashboard { max-width: 900px; margin: 0 auto; }
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 15px;
+            backdrop-filter: blur(10px);
+        }
+        h1 {
+            font-size: 24px;
+            color: #a6e22e;
+            margin-bottom: 10px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        .datetime { font-size: 14px; color: #75715e; font-family: monospace; }
+        .date { font-size: 18px; color: #e6db74; margin-bottom: 5px; }
+        .time { font-size: 32px; font-weight: bold; color: #66d9ef; letter-spacing: 2px; }
+        .card {
+            background: rgba(39, 40, 34, 0.95);
+            border-radius: 20px;
+            padding: 25px;
+            margin-bottom: 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(166, 226, 46, 0.2);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        .card:hover {
+            transform: translateY(0px);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.4);
+            border-color: rgba(166, 226, 46, 0.4);
+        }
+        .card h2 {
+            color: #f92672;
+            font-size: 18px;
+            margin-bottom: 20px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            border-left: 3px solid #a6e22e;
+            padding-left: 12px;
+        }
+        .sensor-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+            justify-content: center;
+        }
+        .sensor-item {
+            text-align: center;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 15px;
+            transition: all 0.3s ease;
+        }
+        .sensor-item:hover { background: rgba(166, 226, 46, 0.1); transform: scale(1.05); }
+        .sensor-icon { font-size: 40px; margin-bottom: 10px; }
+        .sensor-label { font-size: 12px; color: #75715e; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+        .sensor-value { font-size: 32px; font-weight: bold; color: #a6e22e; }
+        .sensor-unit { font-size: 14px; color: #75715e; }
+        .button-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            justify-content: center;
+        }
+        .btn {
+            padding: 15px 20px;
+            font-size: 16px;
+            font-weight: bold;
+            font-family: monospace;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #a6e22e 0%, #7cb518 100%);
+            color: #1e1f1c;
+            box-shadow: 0 5px 15px rgba(166, 226, 46, 0.3);
+        }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(166, 226, 46, 0.4); }
+        .btn-danger {
+            background: linear-gradient(135deg, #f92672 0%, #d41a5a 100%);
+            color: #f8f8f2;
+            box-shadow: 0 5px 15px rgba(249, 38, 114, 0.3);
+        }
+        .btn-danger:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(249, 38, 114, 0.4); }
+        .btn-info {
+            background: linear-gradient(135deg, #66d9ef 0%, #3498db 100%);
+            color: #1e1f1c;
+            box-shadow: 0 5px 15px rgba(102, 217, 239, 0.3);
+        }
+        .btn-info:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(102, 217, 239, 0.4); }
+        .btn-warning {
+            background: linear-gradient(135deg, #e6db74 0%, #f39c12 100%);
+            color: #1e1f1c;
+            box-shadow: 0 5px 15px rgba(230, 219, 116, 0.3);
+        }
+        .btn-warning:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(230, 219, 116, 0.4); }
+        .btn:active { transform: translateY(0); }
+        .error-message {
+            margin-top: 15px;
+            padding: 10px;
+            background: rgba(249, 38, 114, 0.2);
+            border-left: 3px solid #f92672;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #f92672;
+            text-align: center;
+        }
+        .footer { text-align: center; margin-top: 20px; padding: 15px; font-size: 11px; color: #75715e; }
+        @media (max-width: 768px) {
+            .sensor-grid { gap: 15px; }
+            .button-grid { gap: 10px; }
+            .btn { padding: 12px 15px; font-size: 14px; }
+            .sensor-value { font-size: 24px; }
+            .dashboard { max-width: 100%; }
+        }
+        @media (max-width: 600px) {
+            .button-grid { grid-template-columns: repeat(2, 1fr); }
+            .sensor-grid { gap: 10px; }
+            .sensor-item { padding: 12px; }
+        }
+    </style>
+</head>
+<body>
+    <div class='dashboard'>
+        <div class='header'>
+            <h1>🍓Растишка для клубники</h1>
+            <div class='datetime'>
+                <div class='date' id='date'></div>
+                <div class='time' id='time'></div>
+            </div>
+        </div>
+        
+        <div class='card'>
+            <h2>📊 Погода вокруг</h2>
+            <div class='sensor-grid'>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>🌡️</div>
+                    <div class='sensor-label'>Температура</div>
+                    <div><span class='sensor-value' id='temperature'>--</span><span class='sensor-unit'>°C</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>💧</div>
+                    <div class='sensor-label'>Влажность</div>
+                    <div><span class='sensor-value' id='humidity'>--</span><span class='sensor-unit'>%</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>☁️</div>
+                    <div class='sensor-label'>Облачность</div>
+                    <div><span class='sensor-value' id='cloud_cover'>--</span><span class='sensor-unit'>%</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>💡</div>
+                    <div class='sensor-label'>Освещенность</div>
+                    <div><span class='sensor-value' id='light_level'>--</span><span class='sensor-unit'>lux</span></div>
+                </div>
+            </div>
+            <div id='error' class='error-message' style='display: none;'></div>
+        </div>
+        
+  
+        <div class='card'>
+            <h2>🎮 CONTROL PANEL</h2>
+            <div class='button-grid'>
+                <button class='btn btn-primary' onclick='sendCommand(1)'>🔘 Кнопка 1</button>
+                <button class='btn btn-info' onclick='sendCommand(2)'>🔘 Кнопка 2</button>
+                <button class='btn btn-primary' onclick='sendCommand(3)'>🔘 Кнопка 3</button>
+                <button class='btn btn-warning' onclick='sendCommand(4)'>🔘 Кнопка 4</button>
+                <button id='rele1_btn' class='btn btn-danger' onclick='sendCommand(100)'>▶️ Реле 1</button>
+                <button id='rele2_btn' class='btn btn-danger' onclick='sendCommand(10)'>⏸️  Реле 2</button>
+            </div>
+        </div>
+        
+        <div class='footer'>
+            <span>🟢 SYSTEM ONLINE</span> | <span id='lastUpdate'>Last update: --:--:--</span>
+        </div>
+    </div>
+    
+    <script>
+        // Глобальные переменные состояния реле
+            let rele1On = false;
+            let rele2On = false;
+
+            function updateDateTime() {
+                const now = new Date();
+                const dateStr = now.toLocaleDateString('ru-RU', {
+                    weekday: 'long',
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric'
+                });
+                const timeStr = now.toLocaleTimeString('ru-RU');
+                document.getElementById('date').innerHTML = dateStr;
+                document.getElementById('time').innerHTML = timeStr;
+            }
+
+            function updateReleButtons() {
+                const btn1 = document.getElementById('rele1_btn');
+                const btn2 = document.getElementById('rele2_btn');
+                
+                // Обновляем Реле 1
+                if (rele1On) {
+                    btn1.className = 'btn btn-primary';
+                    btn1.innerHTML = '🟢 Реле 1';
+                } else {
+                    btn1.className = 'btn btn-danger';
+                    btn1.innerHTML = '🔴 Реле 1';
+                }
+                
+                // Обновляем Реле 2
+                if (rele2On) {
+                    btn2.className = 'btn btn-primary';
+                    btn2.innerHTML = '🟢 Реле 2';
+                } else {
+                    btn2.className = 'btn btn-danger';
+                    btn2.innerHTML = '🔴 Реле 2';
+                }
+            }
+
+            function sendCommand(steps) {
+                fetch('/feed?steps=' + steps)
+                    .then(response => response.text())
+                    .then(data => {
+                        console.log('Command sent:', steps, data);
+                        
+                        // Переключаем состояние локально
+                        if (steps === 100) {
+                            rele1On = !rele1On;
+                        } else if (steps === 10) {
+                            rele2On = !rele2On;
+                        }
+                        
+                        // Обновляем кнопки
+                        updateReleButtons();
+                        
+                        // Мигаем футером
+                        const footer = document.querySelector('.footer');
+                        footer.style.opacity = '0.5';
+                        setTimeout(() => { footer.style.opacity = '1'; }, 200);
+                    })
+                    .catch(error => {
+                        console.error('Error:', error);
+                        showError('Failed to send command');
+                    });
+            }
+
+            function showError(msg) {
+                const errorDiv = document.getElementById('error');
+                errorDiv.innerHTML = '⚠️ ' + msg;
+                errorDiv.style.display = 'block';
+                setTimeout(() => { errorDiv.style.display = 'none'; }, 3000);
+            }
+
+            function updateReleState() {
+                fetch('/api/rele_state')
+                    .then(response => response.json())
+                    .then(data => {
+                        console.log('Rele state:', data);
+                        rele1On = data.rele1 === true;
+                        rele2On = data.rele2 === true;
+                        updateReleButtons();
+                    })
+                    .catch(error => {
+                        console.error('Error fetching rele state:', error);
+                    });
+            }
+
+            function updateSensorData() {
+                fetch('/api/sensor_data')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.valid) {
+                            document.getElementById('temperature').innerHTML = data.temperature.toFixed(1);
+                            document.getElementById('humidity').innerHTML = data.humidity.toFixed(1);
+                            document.getElementById('cloud_cover').innerHTML = data.cloud_cover;
+                            
+                            if (data.light_valid) {
+                                document.getElementById('light_level').innerHTML = data.light.toFixed(1);
+                            } else {
+                                document.getElementById('light_level').innerHTML = '--';
+                            }
+                            
+                            document.getElementById('error').style.display = 'none';
+                            const now = new Date();
+                            document.getElementById('lastUpdate').innerHTML = 'Last update: ' + now.toLocaleTimeString('ru-RU');
+                        } else {
+                            showError('Sensor error');
+                        }
+                    })
+                    .catch(error => { 
+                        showError('Network error: ' + error.message); 
+                    });
+            }
+
+            // Инициализация
+            updateDateTime();
+            updateReleState();  // Получаем начальное состояние реле
+            updateSensorData();
+
+            // Периодические обновления
+            setInterval(updateDateTime, 1000);
+            setInterval(updateSensorData, 5000);
+            setInterval(updateReleState, 3000);  // Обновляем состояние реле каждые 3 секунды
+    </script>
+</body>
+</html>
