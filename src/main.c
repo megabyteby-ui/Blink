@@ -11,7 +11,7 @@
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Starting Feeder System...");
+    ESP_LOGI(TAG, "Starting System...");
 
     // Инициализация NVS
     esp_err_t ret = nvs_flash_init();
