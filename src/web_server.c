@@ -1,6 +1,7 @@
 #include "web_server.h"
 #include "sensor_manager.h"
 #include "config.h"
+#include "ota_manager.h"         // ← Добавить
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -11,7 +12,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
-#include "ota_manager.h"
+
 
 // Состояние реле
 static bool rele1_state = true;  // true - выключено, false - включено
@@ -214,34 +215,7 @@ static esp_err_t init_spiffs(void)
     return ESP_OK;
 }
 
-// Запуск mDNS сервиса
-static void start_mdns_service(void)
-{
-    ESP_LOGI(TAG, "Starting mDNS service...");
-    
-    esp_err_t err = mdns_init();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "mDNS init failed: %s", esp_err_to_name(err));
-        return;
-    }
-    
-    err = mdns_hostname_set(MDNS_HOSTNAME);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
-        return;
-    }
-    
-    mdns_instance_name_set("Feeder Control System");
-    
-    err = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "mDNS service add failed: %s", esp_err_to_name(err));
-        return;
-    }
-    
-    ESP_LOGI(TAG, "mDNS started successfully!");
-    ESP_LOGI(TAG, "Open in browser: http://%s.local", MDNS_HOSTNAME);
-}
+
 
 // Запуск веб-сервера
 httpd_handle_t start_webserver(void)
@@ -280,7 +254,15 @@ httpd_handle_t start_webserver(void)
         };
         httpd_register_uri_handler(server, &sensor_uri);
 
-        // OTA update handlers
+        httpd_uri_t rele_state_uri = {
+            .uri = "/api/rele_state",
+            .method = HTTP_GET,
+            .handler = rele_state_handler,
+            .user_ctx = NULL
+        };
+        httpd_register_uri_handler(server, &rele_state_uri);
+
+        // OTA - главная страница
         httpd_uri_t ota_get_uri = {
             .uri = "/ota",
             .method = HTTP_GET,
@@ -289,6 +271,7 @@ httpd_handle_t start_webserver(void)
         };
         httpd_register_uri_handler(server, &ota_get_uri);
 
+        // OTA - загрузка прошивки
         httpd_uri_t ota_post_uri = {
             .uri = "/ota/update",
             .method = HTTP_POST,
@@ -297,19 +280,7 @@ httpd_handle_t start_webserver(void)
         };
         httpd_register_uri_handler(server, &ota_post_uri);
 
-        ESP_LOGI(TAG, "OTA update page: http://%s.local/ota", MDNS_HOSTNAME);
-        
-        ESP_LOGI(TAG, "Web server started successfully");
-       
-        // SPIFFS OTA handlers для обновления файловой системы \data
-        httpd_uri_t spiffs_get_uri = {
-            .uri = "/ota/spiffs",
-            .method = HTTP_GET,
-            .handler = ota_spiffs_get_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &spiffs_get_uri);
-
+        // OTA - загрузка SPIFFS
         httpd_uri_t spiffs_post_uri = {
             .uri = "/ota/spiffs",
             .method = HTTP_POST,
@@ -317,19 +288,43 @@ httpd_handle_t start_webserver(void)
             .user_ctx = NULL
         };
         httpd_register_uri_handler(server, &spiffs_post_uri);
+        
+        ESP_LOGI(TAG, "Web server started successfully");
+        ESP_LOGI(TAG, "OTA update page: http://%s.local/ota", MDNS_HOSTNAME);
     } else {
         ESP_LOGE(TAG, "Failed to start web server");
     }
-
-    httpd_uri_t rele_state_uri = {
-    .uri = "/api/rele_state",
-    .method = HTTP_GET,
-    .handler = rele_state_handler,
-    .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server, &rele_state_uri);
     
     return server;
+}
+
+// Запуск mDNS сервиса
+static void start_mdns_service(void)
+{
+    ESP_LOGI(TAG, "Starting mDNS service...");
+    
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "mDNS init failed: %s", esp_err_to_name(err));
+        return;
+    }
+    
+    err = mdns_hostname_set(MDNS_HOSTNAME);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
+        return;
+    }
+    
+    mdns_instance_name_set("Feeder Control System");
+    
+    err = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "mDNS service add failed: %s", esp_err_to_name(err));
+        return;
+    }
+    
+    ESP_LOGI(TAG, "mDNS started successfully!");
+    ESP_LOGI(TAG, "Open in browser: http://%s.local", MDNS_HOSTNAME);
 }
 
 // Обработчик событий WiFi
