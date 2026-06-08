@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include "ota_manager.h"
 
 // Состояние реле
 static bool rele1_state = true;  // true - выключено, false - включено
@@ -178,6 +179,7 @@ esp_err_t rele_state_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+
 // Инициализация SPIFFS
 static esp_err_t init_spiffs(void)
 {
@@ -249,7 +251,7 @@ httpd_handle_t start_webserver(void)
     }
     
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 8;
+    config.max_uri_handlers = 10;
     config.lru_purge_enable = true;
 
     httpd_handle_t server = NULL;
@@ -277,6 +279,25 @@ httpd_handle_t start_webserver(void)
             .user_ctx = NULL
         };
         httpd_register_uri_handler(server, &sensor_uri);
+
+        // OTA update handlers
+        httpd_uri_t ota_get_uri = {
+            .uri = "/ota",
+            .method = HTTP_GET,
+            .handler = ota_update_get_handler,
+            .user_ctx = NULL
+        };
+        httpd_register_uri_handler(server, &ota_get_uri);
+
+        httpd_uri_t ota_post_uri = {
+            .uri = "/ota/update",
+            .method = HTTP_POST,
+            .handler = ota_update_post_handler,
+            .user_ctx = NULL
+        };
+        httpd_register_uri_handler(server, &ota_post_uri);
+
+        ESP_LOGI(TAG, "OTA update page: http://%s.local/ota", MDNS_HOSTNAME);
         
         ESP_LOGI(TAG, "Web server started successfully");
     } else {
