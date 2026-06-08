@@ -218,8 +218,11 @@ static esp_err_t init_spiffs(void)
 
 
 // Запуск веб-сервера
+// Запуск веб-сервера
 httpd_handle_t start_webserver(void)
 {
+    ESP_LOGI(TAG, "Starting web server...");
+    
     if (init_spiffs() != ESP_OK) {
         ESP_LOGW(TAG, "SPIFFS not available, using fallback HTML");
     }
@@ -227,73 +230,90 @@ httpd_handle_t start_webserver(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 14;
     config.lru_purge_enable = true;
+    config.stack_size = 8192;  // Уменьшим для начала
+    config.task_priority = 5;
+    config.server_port = 80;
+    
+    ESP_LOGI(TAG, "HTTP config: port=%d, stack=%d, priority=%d", 
+             config.server_port, config.stack_size, config.task_priority);
 
     httpd_handle_t server = NULL;
-    if (httpd_start(&server, &config) == ESP_OK) {
-        httpd_uri_t index_uri = {
-            .uri = "/",
-            .method = HTTP_GET,
-            .handler = index_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &index_uri);
-
-        httpd_uri_t feed_uri = {
-            .uri = "/feed",
-            .method = HTTP_GET,
-            .handler = feed_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &feed_uri);
-
-        httpd_uri_t sensor_uri = {
-            .uri = "/api/sensor_data",
-            .method = HTTP_GET,
-            .handler = sensor_data_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &sensor_uri);
-
-        httpd_uri_t rele_state_uri = {
-            .uri = "/api/rele_state",
-            .method = HTTP_GET,
-            .handler = rele_state_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &rele_state_uri);
-
-        // OTA - главная страница
-        httpd_uri_t ota_get_uri = {
-            .uri = "/ota",
-            .method = HTTP_GET,
-            .handler = ota_update_get_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &ota_get_uri);
-
-        // OTA - загрузка прошивки
-        httpd_uri_t ota_post_uri = {
-            .uri = "/ota/update",
-            .method = HTTP_POST,
-            .handler = ota_update_post_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &ota_post_uri);
-
-        // OTA - загрузка SPIFFS
-        httpd_uri_t spiffs_post_uri = {
-            .uri = "/ota/spiffs",
-            .method = HTTP_POST,
-            .handler = ota_spiffs_post_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server, &spiffs_post_uri);
-        
-        ESP_LOGI(TAG, "Web server started successfully");
-        ESP_LOGI(TAG, "OTA update page: http://%s.local/ota", MDNS_HOSTNAME);
-    } else {
-        ESP_LOGE(TAG, "Failed to start web server");
+    esp_err_t ret = httpd_start(&server, &config);
+    
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start web server: %s", esp_err_to_name(ret));
+        return NULL;
     }
+    
+    ESP_LOGI(TAG, "Web server started successfully");
+    
+    // Регистрация URI обработчиков
+    httpd_uri_t index_uri = {
+        .uri = "/",
+        .method = HTTP_GET,
+        .handler = index_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &index_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /");
+
+    httpd_uri_t feed_uri = {
+        .uri = "/feed",
+        .method = HTTP_GET,
+        .handler = feed_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &feed_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /feed");
+
+    httpd_uri_t sensor_uri = {
+        .uri = "/api/sensor_data",
+        .method = HTTP_GET,
+        .handler = sensor_data_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &sensor_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /api/sensor_data");
+
+    httpd_uri_t rele_state_uri = {
+        .uri = "/api/rele_state",
+        .method = HTTP_GET,
+        .handler = rele_state_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &rele_state_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /api/rele_state");
+
+    // OTA обработчики
+    httpd_uri_t ota_get_uri = {
+        .uri = "/ota",
+        .method = HTTP_GET,
+        .handler = ota_update_get_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &ota_get_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota GET");
+
+    httpd_uri_t ota_post_uri = {
+        .uri = "/ota/update",
+        .method = HTTP_POST,
+        .handler = ota_update_post_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &ota_post_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota/update");
+
+    httpd_uri_t spiffs_post_uri = {
+        .uri = "/ota/spiffs",
+        .method = HTTP_POST,
+        .handler = ota_spiffs_post_handler,
+        .user_ctx = NULL
+    };
+    ret = httpd_register_uri_handler(server, &spiffs_post_uri);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota/spiffs");
+    
+    ESP_LOGI(TAG, "All handlers registered successfully");
+    ESP_LOGI(TAG, "Server is ready on http://%s.local", MDNS_HOSTNAME);
     
     return server;
 }

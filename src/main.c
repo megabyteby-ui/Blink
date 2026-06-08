@@ -29,7 +29,7 @@ void app_main(void)
 
     // Создание задач FreeRTOS
 xTaskCreate(sensor_task, "dht22_read", 2048, NULL, 2, NULL);
-xTaskCreate(http_server_task, "http_server", 8192, NULL, 5, NULL);
+xTaskCreate(http_server_task, "http_server", 16384, NULL, 5, NULL);
 xTaskCreate(cloud_task, "cloud_task", 4096, NULL, 1, NULL);
 xTaskCreate(light_sensor_task, "light_sensor", 4096, NULL, 3, NULL);
     

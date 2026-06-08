@@ -33,4 +33,6 @@
 #define LATITUDE 55.1688
 #define LONGITUDE 30.218
 
+
+
 #endif // CONFIG_H
