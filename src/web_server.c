@@ -251,7 +251,7 @@ httpd_handle_t start_webserver(void)
     }
     
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 10;
+    config.max_uri_handlers = 14;
     config.lru_purge_enable = true;
 
     httpd_handle_t server = NULL;
@@ -300,6 +300,23 @@ httpd_handle_t start_webserver(void)
         ESP_LOGI(TAG, "OTA update page: http://%s.local/ota", MDNS_HOSTNAME);
         
         ESP_LOGI(TAG, "Web server started successfully");
+       
+        // SPIFFS OTA handlers для обновления файловой системы \data
+        httpd_uri_t spiffs_get_uri = {
+            .uri = "/ota/spiffs",
+            .method = HTTP_GET,
+            .handler = ota_spiffs_get_handler,
+            .user_ctx = NULL
+        };
+        httpd_register_uri_handler(server, &spiffs_get_uri);
+
+        httpd_uri_t spiffs_post_uri = {
+            .uri = "/ota/spiffs",
+            .method = HTTP_POST,
+            .handler = ota_spiffs_post_handler,
+            .user_ctx = NULL
+        };
+        httpd_register_uri_handler(server, &spiffs_post_uri);
     } else {
         ESP_LOGE(TAG, "Failed to start web server");
     }
