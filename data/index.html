@@ -177,7 +177,33 @@
             <div id='error' class='error-message' style='display: none;'></div>
         </div>
         
-  
+                <!-- Освещенность   -->
+        <div class='card'>
+            <h2>📈 Daily Light Integral (DLI)</h2>
+            <div class='sensor-grid'>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>☀️</div>
+                    <div class='sensor-label'>Current DLI</div>
+                    <div><span class='sensor-value' id='current_dli'>--</span><span class='sensor-unit'>mol/m²</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>🎯</div>
+                    <div class='sensor-label'>Target DLI</div>
+                    <div><span class='sensor-value' id='target_dli'>--</span><span class='sensor-unit'>mol/m²</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>📊</div>
+                    <div class='sensor-label'>Progress</div>
+                    <div><span class='sensor-value' id='dli_progress'>--</span><span class='sensor-unit'>%</span></div>
+                </div>
+                <div class='sensor-item'>
+                    <div class='sensor-icon'>💡</div>
+                    <div class='sensor-label'>Light Status</div>
+                    <div><span class='sensor-value' id='light_status'>--</span></div>
+                </div>
+            </div>
+        </div>
+        
         <div class='card'>
             <h2>🎮 CONTROL PANEL</h2>
             <div class='button-grid'>
@@ -235,6 +261,18 @@
                     btn2.innerHTML = '🔴 Реле 2';
                 }
             }
+            function updateDLIData() {
+                fetch('/api/dli_data')
+                    .then(response => response.json())
+                    .then(data => {
+                        document.getElementById('current_dli').innerHTML = data.current_dli.toFixed(2);
+                        document.getElementById('target_dli').innerHTML = data.target_dli.toFixed(1);
+                        document.getElementById('dli_progress').innerHTML = data.progress.toFixed(0);
+                        document.getElementById('light_status').innerHTML = data.light_active ? '🟢 ON' : '🔴 OFF';
+                    })
+                    .catch(error => console.error('Error fetching DLI:', error));
+            }
+
 
             function sendCommand(steps) {
                 fetch('/feed?steps=' + steps)
@@ -310,16 +348,41 @@
                         showError('Network error: ' + error.message); 
                     });
             }
+            function updateSettings() {
+                fetch('/api/settings')
+                    .then(response => response.json())
+                    .then(data => {
+                        console.log('Settings:', data);
+                        // Можно отобразить настройки на странице
+                        document.getElementById('light_schedule').innerHTML = 
+                            data.light.start_time + ' - ' + data.light.end_time;
+                        document.getElementById('dli_target_display').innerHTML = data.light.dli_target;
+                        document.getElementById('auto_mode_status').innerHTML = 
+                            data.light.auto_mode ? '🟢 AUTO' : '🔴 MANUAL';
+                    })
+                    .catch(error => console.error('Error fetching settings:', error));
+            }
 
             // Инициализация
             updateDateTime();
             updateReleState();  // Получаем начальное состояние реле
             updateSensorData();
+            updateSettings();
 
             // Периодические обновления
             setInterval(updateDateTime, 1000);
             setInterval(updateSensorData, 5000);
             setInterval(updateReleState, 3000);  // Обновляем состояние реле каждые 3 секунды
+            setInterval(updateDLIData, 10000);
     </script>
+
+    <div class='nav' style='text-align: center; margin-top: 20px;'>
+    <div class='nav' style='text-align: center; margin-top: 20px;'>
+    <a href='/control.html' style='color: #66d9ef; margin: 0 10px;'>⚙️ Settings</a>
+    <a href='/ota' style='color: #66d9ef; margin: 0 10px;'>📦 OTA Update</a>
+    <a href='/list ' style='color: #66d9ef; margin: 0 10px;'>Файлы в ФС</a>
+
+    
+</div>
 </body>
 </html>

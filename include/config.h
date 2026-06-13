@@ -33,6 +33,12 @@
 #define LATITUDE 55.1688
 #define LONGITUDE 30.218
 
-
+// Настройки управления освещением
+#define LIGHT_START_HOUR 8           // Час начала (0-23)
+#define LIGHT_START_MINUTE 0         // Минута начала
+#define LIGHT_END_HOUR 20            // Час окончания
+#define LIGHT_END_MINUTE 0           // Минута окончания
+#define DLI_TARGET 20.0              // Целевой DLI (моль/м²/день)
+#define LIGHT_ACTIVE_LUX_THRESHOLD 10000  // Порог для досветки (люкс)
 
 #endif // CONFIG_H

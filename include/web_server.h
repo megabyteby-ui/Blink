@@ -2,6 +2,8 @@
 #define WEB_SERVER_H
 
 #include "esp_http_server.h"
+extern bool rele1_state;
+extern bool rele2_state;
 
 httpd_handle_t start_webserver(void);
 void http_server_task(void *pvParameters);

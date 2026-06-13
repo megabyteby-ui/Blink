@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+    <title>System Settings</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', 'Monaco', monospace;
+            background: linear-gradient(135deg, #1e1f1c 0%, #272822 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #f8f8f2;
+        }
+        .container { max-width: 800px; margin: 0 auto; }
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 15px;
+        }
+        h1 { color: #a6e22e; margin-bottom: 10px; }
+        .card {
+            background: rgba(39, 40, 34, 0.95);
+            border-radius: 20px;
+            padding: 25px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(166, 226, 46, 0.2);
+        }
+        .card h2 {
+            color: #f92672;
+            font-size: 18px;
+            margin-bottom: 20px;
+            border-left: 3px solid #a6e22e;
+            padding-left: 12px;
+        }
+        .setting-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #66d9ef;
+            font-size: 14px;
+        }
+        input, select {
+            width: 100%;
+            padding: 10px;
+            background: #3e3d32;
+            border: 1px solid #555;
+            color: #f8f8f2;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+        input:focus {
+            outline: none;
+            border-color: #a6e22e;
+        }
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .checkbox-group input {
+            width: auto;
+        }
+        .btn {
+            padding: 12px 20px;
+            font-size: 14px;
+            font-weight: bold;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            margin-right: 10px;
+            transition: all 0.3s ease;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #a6e22e 0%, #7cb518 100%);
+            color: #1e1f1c;
+        }
+        .btn-danger {
+            background: linear-gradient(135deg, #f92672 0%, #d41a5a 100%);
+            color: #f8f8f2;
+        }
+        .btn-info {
+            background: linear-gradient(135deg, #66d9ef 0%, #3498db 100%);
+            color: #1e1f1c;
+        }
+        .btn:hover { transform: translateY(-2px); }
+        .status {
+            margin-top: 15px;
+            padding: 10px;
+            border-radius: 8px;
+            display: none;
+        }
+        .status.success {
+            background: rgba(166, 226, 46, 0.2);
+            border: 1px solid #a6e22e;
+            color: #a6e22e;
+        }
+        .status.error {
+            background: rgba(249, 38, 114, 0.2);
+            border: 1px solid #f92672;
+            color: #f92672;
+        }
+        .nav {
+            text-align: center;
+            margin-top: 20px;
+            padding: 15px;
+        }
+        .nav a {
+            color: #66d9ef;
+            text-decoration: none;
+            margin: 0 10px;
+        }
+        .nav a:hover { text-decoration: underline; }
+        hr { border-color: #3e3d32; margin: 15px 0; }
+    </style>
+</head>
+<body>
+    <div class='container'>
+        <div class='header'>
+            <h1>⚙️ System Settings</h1>
+            <p>Configure light control and feeder parameters</p>
+        </div>
+
+        <div class='card'>
+            <h2>💡 Light Control Settings</h2>
+            <div class='setting-group'>
+                <label>Schedule Start (HH:MM)</label>
+                <input type='time' id='light_start' step='60'>
+            </div>
+            <div class='setting-group'>
+                <label>Schedule End (HH:MM)</label>
+                <input type='time' id='light_end' step='60'>
+            </div>
+            <div class='setting-group'>
+                <label>DLI Target (mol/m²/day)</label>
+                <input type='number' id='dli_target' step='0.5' min='0' max='30'>
+            </div>
+            <div class='setting-group'>
+                <label>Light Threshold for Supplement (lux)</label>
+                <input type='number' id='light_threshold' step='500' min='0' max='20000'>
+            </div>
+            <div class='setting-group checkbox-group'>
+                <input type='checkbox' id='auto_mode'>
+                <label style='margin:0'>Automatic Light Control Mode</label>
+            </div>
+        </div>
+
+        <div class='card'>
+            <h2>🪿 Feeder Settings</h2>
+            <div class='setting-group checkbox-group'>
+                <input type='checkbox' id='feed_enabled'>
+                <label style='margin:0'>Enable Scheduled Feeding</label>
+            </div>
+            <div class='setting-group'>
+                <label>Feed Interval (hours)</label>
+                <input type='number' id='feed_interval' step='1' min='1' max='24'>
+            </div>
+            <div class='setting-group'>
+                <label>Feed Duration (seconds)</label>
+                <input type='number' id='feed_duration' step='1' min='1' max='30'>
+            </div>
+        </div>
+
+        <div class='card'>
+            <h2>🌐 System Settings</h2>
+            <div class='setting-group checkbox-group'>
+                <input type='checkbox' id='ntp_enabled'>
+                <label style='margin:0'>Enable NTP Time Sync</label>
+            </div>
+            <div class='setting-group'>
+                <label>NTP Server</label>
+                <input type='text' id='ntp_server' placeholder='pool.ntp.org'>
+            </div>
+            <div class='setting-group'>
+                <label>Timezone</label>
+                <select id='timezone'>
+                    <option value='Europe/Moscow'>Moscow (MSK)</option>
+                    <option value='Europe/London'>London (GMT)</option>
+                    <option value='Europe/Berlin'>Berlin (CET)</option>
+                    <option value='America/New_York'>New York (EST)</option>
+                    <option value='Asia/Tokyo'>Tokyo (JST)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class='card'>
+            <div style='display: flex; gap: 10px;'>
+                <button class='btn btn-primary' onclick='saveSettings()'>💾 Save Settings</button>
+                <button class='btn btn-danger' onclick='resetSettings()'>🔄 Reset to Defaults</button>
+                <button class='btn btn-info' onclick='loadSettings()'>📥 Reload Settings</button>
+            </div>
+            <div id='status' class='status'></div>
+        </div>
+
+        <div class='nav'>
+            <a href='/'>🏠 Dashboard</a>
+            <a href='/ota'>📦 OTA Update</a>
+        </div>
+    </div>
+
+    <script>
+        function showStatus(message, type) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = message;
+            statusDiv.className = 'status ' + type;
+            statusDiv.style.display = 'block';
+            setTimeout(() => { statusDiv.style.display = 'none'; }, 3000);
+        }
+
+        async function loadSettings() {
+            try {
+                const response = await fetch('/api/settings');
+                const data = await response.json();
+                
+                document.getElementById('light_start').value = data.light.start_time;
+                document.getElementById('light_end').value = data.light.end_time;
+                document.getElementById('dli_target').value = data.light.dli_target;
+                document.getElementById('light_threshold').value = data.light.light_threshold;
+                document.getElementById('auto_mode').checked = data.light.auto_mode;
+                
+                document.getElementById('feed_enabled').checked = data.feeder.schedule_enabled;
+                document.getElementById('feed_interval').value = data.feeder.feed_interval;
+                document.getElementById('feed_duration').value = data.feeder.feed_duration;
+                
+                document.getElementById('ntp_enabled').checked = data.system.ntp_enabled;
+                document.getElementById('ntp_server').value = data.system.ntp_server;
+                document.getElementById('timezone').value = data.system.timezone;
+                
+                showStatus('Settings loaded successfully', 'success');
+            } catch (error) {
+                showStatus('Error loading settings: ' + error.message, 'error');
+            }
+        }
+
+        async function saveSettings() {
+            const settings = {
+                light: {
+                    start_time: document.getElementById('light_start').value,
+                    end_time: document.getElementById('light_end').value,
+                    dli_target: parseFloat(document.getElementById('dli_target').value),
+                    light_threshold: parseInt(document.getElementById('light_threshold').value),
+                    auto_mode: document.getElementById('auto_mode').checked
+                },
+                feeder: {
+                    schedule_enabled: document.getElementById('feed_enabled').checked,
+                    feed_interval: parseInt(document.getElementById('feed_interval').value),
+                    feed_duration: parseInt(document.getElementById('feed_duration').value)
+                },
+                system: {
+                    ntp_enabled: document.getElementById('ntp_enabled').checked,
+                    ntp_server: document.getElementById('ntp_server').value,
+                    timezone: document.getElementById('timezone').value
+                }
+            };
+
+            try {
+                const response = await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(settings)
+                });
+                
+                if (response.ok) {
+                    showStatus('Settings saved successfully! System will reboot in 3 seconds...', 'success');
+                    setTimeout(() => { location.reload(); }, 3000);
+                } else {
+                    showStatus('Error saving settings', 'error');
+                }
+            } catch (error) {
+                showStatus('Error saving settings: ' + error.message, 'error');
+            }
+        }
+
+        async function resetSettings() {
+            if (confirm('Reset all settings to defaults? System will reboot.')) {
+                try {
+                    const response = await fetch('/api/settings/reset', { method: 'POST' });
+                    if (response.ok) {
+                        showStatus('Settings reset! Rebooting...', 'success');
+                        setTimeout(() => { location.reload(); }, 3000);
+                    }
+                } catch (error) {
+                    showStatus('Error resetting settings: ' + error.message, 'error');
+                }
+            }
+        }
+
+        loadSettings();
+    </script>
+</body>
+</html>

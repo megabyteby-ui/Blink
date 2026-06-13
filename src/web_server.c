@@ -1,7 +1,8 @@
 #include "web_server.h"
 #include "sensor_manager.h"
 #include "config.h"
-#include "ota_manager.h"         // ← Добавить
+#include "ota_manager.h" 
+#include "light_control.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -12,11 +13,14 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
-
+#include <dirent.h>    
+#include <sys/types.h> 
+#include "settings.h"
+#include "cJSON.h" 
 
 // Состояние реле
-static bool rele1_state = true;  // true - выключено, false - включено
-static bool rele2_state = true;
+bool rele1_state = true;  // true - выключено, false - включено
+bool rele2_state = true;
 
 // Запасная HTML страница (если SPIFFS не загружена)
 static const char *FALLBACK_HTML = 
@@ -46,6 +50,10 @@ static const char *FALLBACK_HTML =
 "    </div>"
 "    <button class='btn-on' onclick='fetch(\"/feed?steps=100\")'>Toggle Rele 1</button>"
 "    <button class='btn-off' onclick='fetch(\"/feed?steps=10\")'>Toggle Rele 2</button>"
+"    <div class='nav' style='text-align: center; margin-top: 20px;'>"
+"        <a href='/control.html' style='color: #66d9ef; margin: 0 10px;'>⚙️ Settings</a>"
+"        <a href='/ota' style='color: #66d9ef; margin: 0 10px;'>📦 OTA Update</a>"
+"    </div>"
 "    <script>"
 "        setInterval(() => {"
 "            fetch('/api/sensor_data')"
@@ -61,10 +69,24 @@ static const char *FALLBACK_HTML =
 "</body>"
 "</html>";
 
-// Обработчик главной страницы
-esp_err_t index_handler(httpd_req_t *req)
+// Обработчик для статических файлов из SPIFFS
+esp_err_t static_file_handler(httpd_req_t *req)
 {
-    const char* filepath = "/spiffs/index.html";
+    char filepath[256];
+    
+    ESP_LOGI(TAG, "Static file request: %s", req->uri);
+    
+    // Определяем какой файл запрошен
+    if (strcmp(req->uri, "/") == 0 || strcmp(req->uri, "/index.html") == 0) {
+        snprintf(filepath, sizeof(filepath), "/spiffs/index.html");
+    } else if (strcmp(req->uri, "/control.html") == 0) {
+        snprintf(filepath, sizeof(filepath), "/spiffs/control.html");
+    } else {
+        // Неизвестный файл
+        httpd_resp_set_status(req, "404 Not Found");
+        httpd_resp_send(req, "File not found", strlen("File not found"));
+        return ESP_FAIL;
+    }
     
     struct stat st;
     if (stat(filepath, &st) == 0) {
@@ -89,10 +111,17 @@ esp_err_t index_handler(httpd_req_t *req)
         }
     }
     
-    ESP_LOGW(TAG, "SPIFFS file not found, using fallback page");
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_send(req, FALLBACK_HTML, strlen(FALLBACK_HTML));
-    return ESP_OK;
+    // Если index.html не найден, отдаем fallback страницу
+    if (strcmp(req->uri, "/") == 0 || strcmp(req->uri, "/index.html") == 0) {
+        ESP_LOGW(TAG, "SPIFFS index.html not found, using fallback page");
+        httpd_resp_set_type(req, "text/html; charset=utf-8");
+        httpd_resp_send(req, FALLBACK_HTML, strlen(FALLBACK_HTML));
+        return ESP_OK;
+    }
+    
+    httpd_resp_set_status(req, "404 Not Found");
+    httpd_resp_send(req, "File not found", strlen("File not found"));
+    return ESP_FAIL;
 }
 
 // Обработчик команд управления
@@ -142,6 +171,29 @@ esp_err_t feed_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Проверить что лежит в ФС
+esp_err_t list_files_handler(httpd_req_t *req)
+{
+    char response[1024] = "Files in SPIFFS:\n";
+    
+    DIR *dir = opendir("/spiffs");
+    if (dir != NULL) {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            strcat(response, " - ");
+            strcat(response, ent->d_name);
+            strcat(response, "\n");
+        }
+        closedir(dir);
+    } else {
+        strcat(response, "Failed to open directory\n");
+    }
+    
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_send(req, response, strlen(response));
+    return ESP_OK;
+}
+
 // Обработчик данных с датчиков
 esp_err_t sensor_data_handler(httpd_req_t *req)
 {
@@ -165,6 +217,156 @@ esp_err_t sensor_data_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Обработчик для получения настроек
+esp_err_t settings_get_handler(httpd_req_t *req)
+{
+    system_settings_t *settings = get_settings();
+    char json_response[1024];
+    
+    snprintf(json_response, sizeof(json_response),
+             "{\"light\":{"
+             "\"start_time\":\"%02d:%02d\","
+             "\"end_time\":\"%02d:%02d\","
+             "\"dli_target\":%.1f,"
+             "\"light_threshold\":%d,"
+             "\"auto_mode\":%s"
+             "},\"feeder\":{"
+             "\"schedule_enabled\":%s,"
+             "\"feed_interval\":%d,"
+             "\"feed_duration\":%d"
+             "},\"system\":{"
+             "\"ntp_enabled\":%s,"
+             "\"ntp_server\":\"%s\","
+             "\"timezone\":\"%s\""
+             "}}",
+             settings->light.start_hour, settings->light.start_minute,
+             settings->light.end_hour, settings->light.end_minute,
+             settings->light.dli_target,
+             settings->light.light_threshold,
+             settings->light.auto_mode ? "true" : "false",
+             settings->feeder.schedule_enabled ? "true" : "false",
+             settings->feeder.feed_interval_hours,
+             settings->feeder.feed_duration_sec,
+             settings->system.ntp_enabled ? "true" : "false",
+             settings->system.ntp_server,
+             settings->system.timezone);
+    
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, json_response, strlen(json_response));
+    return ESP_OK;
+}
+
+// Обработчик для сохранения настроек
+esp_err_t settings_post_handler(httpd_req_t *req)
+{
+    char buffer[1024];
+    int ret = httpd_req_recv(req, buffer, sizeof(buffer) - 1);
+    
+    if (ret <= 0) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+    
+    buffer[ret] = '\0';
+    
+    cJSON *json = cJSON_Parse(buffer);
+    if (!json) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_FAIL;
+    }
+    
+    system_settings_t *settings = get_settings();
+    
+    // Парсинг настроек освещения
+    cJSON *light = cJSON_GetObjectItem(json, "light");
+    if (light) {
+        char time_str[6];
+        cJSON *start_time = cJSON_GetObjectItem(light, "start_time");
+        if (start_time && cJSON_IsString(start_time)) {
+            strncpy(time_str, start_time->valuestring, sizeof(time_str) - 1);
+            time_str[sizeof(time_str) - 1] = '\0';
+            sscanf(time_str, "%d:%d", &settings->light.start_hour, &settings->light.start_minute);
+        }
+        
+        cJSON *end_time = cJSON_GetObjectItem(light, "end_time");
+        if (end_time && cJSON_IsString(end_time)) {
+            strncpy(time_str, end_time->valuestring, sizeof(time_str) - 1);
+            time_str[sizeof(time_str) - 1] = '\0';
+            sscanf(time_str, "%d:%d", &settings->light.end_hour, &settings->light.end_minute);
+        }
+        
+        cJSON *dli_target = cJSON_GetObjectItem(light, "dli_target");
+        if (dli_target && cJSON_IsNumber(dli_target)) {
+            settings->light.dli_target = (float)dli_target->valuedouble;
+            ESP_LOGI(TAG, "Set dli_target to: %.1f", settings->light.dli_target);
+        }
+        
+        cJSON *light_threshold = cJSON_GetObjectItem(light, "light_threshold");
+        if (light_threshold && cJSON_IsNumber(light_threshold)) {
+            settings->light.light_threshold = light_threshold->valueint;
+        }
+        
+        cJSON *auto_mode = cJSON_GetObjectItem(light, "auto_mode");
+        if (auto_mode && cJSON_IsBool(auto_mode)) {
+            settings->light.auto_mode = cJSON_IsTrue(auto_mode);
+        }
+    }
+    
+    // Парсинг настроек кормушки
+    cJSON *feeder = cJSON_GetObjectItem(json, "feeder");
+    if (feeder) {
+        cJSON *schedule_enabled = cJSON_GetObjectItem(feeder, "schedule_enabled");
+        if (schedule_enabled && cJSON_IsBool(schedule_enabled)) {
+            settings->feeder.schedule_enabled = cJSON_IsTrue(schedule_enabled);
+        }
+        
+        cJSON *feed_interval = cJSON_GetObjectItem(feeder, "feed_interval");
+        if (feed_interval && cJSON_IsNumber(feed_interval)) {
+            settings->feeder.feed_interval_hours = feed_interval->valueint;
+        }
+        
+        cJSON *feed_duration = cJSON_GetObjectItem(feeder, "feed_duration");
+        if (feed_duration && cJSON_IsNumber(feed_duration)) {
+            settings->feeder.feed_duration_sec = feed_duration->valueint;
+        }
+    }
+    
+    // Парсинг системных настроек
+    cJSON *system = cJSON_GetObjectItem(json, "system");
+    if (system) {
+        cJSON *ntp_enabled = cJSON_GetObjectItem(system, "ntp_enabled");
+        if (ntp_enabled && cJSON_IsBool(ntp_enabled)) {
+            settings->system.ntp_enabled = cJSON_IsTrue(ntp_enabled);
+        }
+        
+        cJSON *ntp_server = cJSON_GetObjectItem(system, "ntp_server");
+        if (ntp_server && cJSON_IsString(ntp_server)) {
+            strncpy(settings->system.ntp_server, ntp_server->valuestring, sizeof(settings->system.ntp_server) - 1);
+            settings->system.ntp_server[sizeof(settings->system.ntp_server) - 1] = '\0';
+        }
+        
+        cJSON *timezone = cJSON_GetObjectItem(system, "timezone");
+        if (timezone && cJSON_IsString(timezone)) {
+            strncpy(settings->system.timezone, timezone->valuestring, sizeof(settings->system.timezone) - 1);
+            settings->system.timezone[sizeof(settings->system.timezone) - 1] = '\0';
+        }
+    }
+    
+    cJSON_Delete(json);
+    save_settings();
+    httpd_resp_sendstr(req, "OK");
+
+// Выводим новые настройки в лог
+ESP_LOGI(TAG, "New settings applied:");
+ESP_LOGI(TAG, "  Schedule: %02d:%02d - %02d:%02d", 
+         settings->light.start_hour, settings->light.start_minute,
+         settings->light.end_hour, settings->light.end_minute);
+ESP_LOGI(TAG, "  DLI target: %.1f", settings->light.dli_target);
+    
+    httpd_resp_sendstr(req, "OK");
+    return ESP_OK;
+}
+
 // Обработка состояния реле 1 и 2
 esp_err_t rele_state_handler(httpd_req_t *req)
 {
@@ -172,7 +374,7 @@ esp_err_t rele_state_handler(httpd_req_t *req)
     
     snprintf(json_response, sizeof(json_response),
              "{\"rele1\": %s, \"rele2\": %s}",
-             rele1_state ? "false" : "true",   // Инвертируем, так как true=выключено
+             rele1_state ? "false" : "true",
              rele2_state ? "false" : "true");
     
     httpd_resp_set_type(req, "application/json");
@@ -180,6 +382,40 @@ esp_err_t rele_state_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Обработчик для получения DLI данных
+esp_err_t dli_data_handler(httpd_req_t *req)
+{
+    char json_response[256];
+    
+    float current_dli = get_current_dli();
+    float target_dli = get_dli_target();
+    float progress = (current_dli / target_dli) * 100;
+    
+    if (progress > 100) progress = 100;
+    
+    snprintf(json_response, sizeof(json_response),
+             "{\"current_dli\": %.2f, \"target_dli\": %.1f, \"progress\": %.1f, \"light_active\": %s}",
+             current_dli,
+             target_dli,
+             progress,
+             is_light_active() ? "true" : "false");
+    
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, json_response, strlen(json_response));
+    return ESP_OK;
+}
+
+// Обработчик для принудительного обновления DLI (сброс)
+esp_err_t dli_reset_handler(httpd_req_t *req)
+{
+    reset_dli_data();
+    
+    ESP_LOGI(TAG, "DLI manually reset via API");
+    
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"status\": \"ok\"}");
+    return ESP_OK;
+}
 
 // Инициализация SPIFFS
 static esp_err_t init_spiffs(void)
@@ -189,7 +425,7 @@ static esp_err_t init_spiffs(void)
     esp_vfs_spiffs_conf_t conf = {
         .base_path = "/spiffs",
         .partition_label = NULL,
-        .max_files = 5,
+        .max_files = 10,
         .format_if_mount_failed = true
     };
     
@@ -210,14 +446,24 @@ static esp_err_t init_spiffs(void)
     ret = esp_spiffs_info(NULL, &total, &used);
     if (ret == ESP_OK) {
         ESP_LOGI(TAG, "SPIFFS partition size: total: %d, used: %d", total, used);
+        
+        // Выводим список файлов в SPIFFS
+        DIR *dir = opendir("/spiffs");
+        if (dir != NULL) {
+            struct dirent *ent;
+            ESP_LOGI(TAG, "=== SPIFFS files ===");
+            while ((ent = readdir(dir)) != NULL) {
+                ESP_LOGI(TAG, "  - %s", ent->d_name);
+            }
+            closedir(dir);
+        } else {
+            ESP_LOGW(TAG, "Failed to open SPIFFS directory");
+        }
     }
     
     return ESP_OK;
 }
 
-
-
-// Запуск веб-сервера
 // Запуск веб-сервера
 httpd_handle_t start_webserver(void)
 {
@@ -228,9 +474,9 @@ httpd_handle_t start_webserver(void)
     }
     
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 14;
+    config.max_uri_handlers = 20;
     config.lru_purge_enable = true;
-    config.stack_size = 8192;  // Уменьшим для начала
+    config.stack_size = 8192;
     config.task_priority = 5;
     config.server_port = 80;
     
@@ -247,24 +493,23 @@ httpd_handle_t start_webserver(void)
     
     ESP_LOGI(TAG, "Web server started successfully");
     
-    // Регистрация URI обработчиков
-    httpd_uri_t index_uri = {
-        .uri = "/",
-        .method = HTTP_GET,
-        .handler = index_handler,
-        .user_ctx = NULL
-    };
-    ret = httpd_register_uri_handler(server, &index_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /");
+    // Регистрация API обработчиков
+  httpd_uri_t dli_reset_uri = {
+    .uri = "/api/dli/reset",
+    .method = HTTP_POST,
+    .handler = dli_reset_handler,
+    .user_ctx = NULL
+};
+httpd_register_uri_handler(server, &dli_reset_uri);
 
+    httpd_register_uri_handler(server, &dli_reset_uri);
     httpd_uri_t feed_uri = {
         .uri = "/feed",
         .method = HTTP_GET,
         .handler = feed_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &feed_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /feed");
+    httpd_register_uri_handler(server, &feed_uri);
 
     httpd_uri_t sensor_uri = {
         .uri = "/api/sensor_data",
@@ -272,8 +517,7 @@ httpd_handle_t start_webserver(void)
         .handler = sensor_data_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &sensor_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /api/sensor_data");
+    httpd_register_uri_handler(server, &sensor_uri);
 
     httpd_uri_t rele_state_uri = {
         .uri = "/api/rele_state",
@@ -281,18 +525,31 @@ httpd_handle_t start_webserver(void)
         .handler = rele_state_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &rele_state_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /api/rele_state");
+    httpd_register_uri_handler(server, &rele_state_uri);
+    
+    httpd_uri_t settings_get_uri = {
+        .uri = "/api/settings",
+        .method = HTTP_GET,
+        .handler = settings_get_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &settings_get_uri);
+    
+    httpd_uri_t settings_post_uri = {
+        .uri = "/api/settings",
+        .method = HTTP_POST,
+        .handler = settings_post_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &settings_post_uri);
 
-    // OTA обработчики
     httpd_uri_t ota_get_uri = {
         .uri = "/ota",
         .method = HTTP_GET,
         .handler = ota_update_get_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &ota_get_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota GET");
+    httpd_register_uri_handler(server, &ota_get_uri);
 
     httpd_uri_t ota_post_uri = {
         .uri = "/ota/update",
@@ -300,8 +557,7 @@ httpd_handle_t start_webserver(void)
         .handler = ota_update_post_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &ota_post_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota/update");
+    httpd_register_uri_handler(server, &ota_post_uri);
 
     httpd_uri_t spiffs_post_uri = {
         .uri = "/ota/spiffs",
@@ -309,8 +565,48 @@ httpd_handle_t start_webserver(void)
         .handler = ota_spiffs_post_handler,
         .user_ctx = NULL
     };
-    ret = httpd_register_uri_handler(server, &spiffs_post_uri);
-    if (ret != ESP_OK) ESP_LOGE(TAG, "Failed to register /ota/spiffs");
+    httpd_register_uri_handler(server, &spiffs_post_uri);
+
+    httpd_uri_t dli_uri = {
+        .uri = "/api/dli_data",
+        .method = HTTP_GET,
+        .handler = dli_data_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &dli_uri);
+    
+    httpd_uri_t list_uri = {
+        .uri = "/list",
+        .method = HTTP_GET,
+        .handler = list_files_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &list_uri);
+    
+    // Регистрация обработчиков статических файлов
+    httpd_uri_t root_uri = {
+        .uri = "/",
+        .method = HTTP_GET,
+        .handler = static_file_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &root_uri);
+    
+    httpd_uri_t index_html_uri = {
+        .uri = "/index.html",
+        .method = HTTP_GET,
+        .handler = static_file_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &index_html_uri);
+    
+    httpd_uri_t control_html_uri = {
+        .uri = "/control.html",
+        .method = HTTP_GET,
+        .handler = static_file_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &control_html_uri);
     
     ESP_LOGI(TAG, "All handlers registered successfully");
     ESP_LOGI(TAG, "Server is ready on http://%s.local", MDNS_HOSTNAME);
@@ -329,30 +625,22 @@ static void start_mdns_service(void)
         return;
     }
     
-    // Устанавливаем hostname
     err = mdns_hostname_set(MDNS_HOSTNAME);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
         return;
     }
     
-    // Устанавливаем instance name
     mdns_instance_name_set("Feeder Control System");
     
-    // Добавляем сервис HTTP
     err = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "mDNS service add failed: %s", esp_err_to_name(err));
         return;
     }
     
-    // Добавляем TXT запись с информацией
-    mdns_service_txt_item_set("_http", "_tcp", "path", "/");
-    
-    // Проверяем, что mDNS работает
     ESP_LOGI(TAG, "mDNS started successfully!");
-    ESP_LOGI(TAG, "Device available at: http://%s.local", MDNS_HOSTNAME);
-    ESP_LOGI(TAG, "You can also use IP address directly");
+    ESP_LOGI(TAG, "Open in browser: http://%s.local", MDNS_HOSTNAME);
 }
 
 // Обработчик событий WiFi
@@ -378,10 +666,7 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
         ESP_LOGI(TAG, "╚══════════════════════════════════════════╝");
         ESP_LOGI(TAG, "");
         
-        // Запускаем mDNS
         start_mdns_service();
-        
-        // Запускаем веб-сервер
         start_webserver();
     }
 }
@@ -397,13 +682,8 @@ void http_server_task(void *pvParameters)
     esp_netif_t *sta_netif = esp_netif_create_default_wifi_sta();
     assert(sta_netif);
     
-    // Устанавливаем hostname
-    esp_err_t ret = esp_netif_set_hostname(sta_netif, MDNS_HOSTNAME);
-    if (ret == ESP_OK) {
-        ESP_LOGI(TAG, "Hostname set to: %s", MDNS_HOSTNAME);
-    } else {
-        ESP_LOGW(TAG, "Failed to set hostname: %s", esp_err_to_name(ret));
-    }
+    esp_netif_set_hostname(sta_netif, MDNS_HOSTNAME);
+    ESP_LOGI(TAG, "Hostname set to: %s", MDNS_HOSTNAME);
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
