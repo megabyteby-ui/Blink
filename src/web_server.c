@@ -139,13 +139,13 @@ esp_err_t feed_handler(httpd_req_t *req)
             ESP_LOGI(TAG, "Steps as Integer: %d", steps);
             
             switch (steps) {
-                case 100:
-                    gpio_reset_pin(RELE1_PIN);
-                    gpio_set_direction(RELE1_PIN, GPIO_MODE_OUTPUT);
-                    rele1_state = !rele1_state;
-                    gpio_set_level(RELE1_PIN, rele1_state ? 1 : 0);
-                    ESP_LOGI(TAG, "RELE1 state: %s", rele1_state ? "OFF" : "ON");
-                    break;
+               case 100:
+                gpio_reset_pin(RELE1_PIN);
+                gpio_set_direction(RELE1_PIN, GPIO_MODE_OUTPUT);
+                rele1_state = !rele1_state;
+                gpio_set_level(RELE1_PIN, rele1_state ? 1 : 0);
+                ESP_LOGI(TAG, "RELE1 state: %s", rele1_state ? "OFF" : "ON");
+                break;
                     
                 case 10:
                     gpio_reset_pin(RELE2_PIN);
@@ -353,15 +353,15 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     }
     
     cJSON_Delete(json);
-    save_settings();
+    mark_settings_dirty();
     httpd_resp_sendstr(req, "OK");
 
-// Выводим новые настройки в лог
-ESP_LOGI(TAG, "New settings applied:");
-ESP_LOGI(TAG, "  Schedule: %02d:%02d - %02d:%02d", 
-         settings->light.start_hour, settings->light.start_minute,
-         settings->light.end_hour, settings->light.end_minute);
-ESP_LOGI(TAG, "  DLI target: %.1f", settings->light.dli_target);
+    // Выводим новые настройки в лог
+    ESP_LOGI(TAG, "New settings applied:");
+    ESP_LOGI(TAG, "  Schedule: %02d:%02d - %02d:%02d", 
+             settings->light.start_hour, settings->light.start_minute,
+             settings->light.end_hour, settings->light.end_minute);
+    ESP_LOGI(TAG, "  DLI target: %.1f", settings->light.dli_target);
     
     httpd_resp_sendstr(req, "OK");
     return ESP_OK;
@@ -417,6 +417,17 @@ esp_err_t dli_reset_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Обработчик сброса настроек
+esp_err_t settings_reset_handler(httpd_req_t *req)
+{
+    reset_to_defaults();
+    ESP_LOGI(TAG, "Settings reset to defaults");
+    
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"status\": \"ok\"}");
+    return ESP_OK;
+}
+
 // Инициализация SPIFFS
 static esp_err_t init_spiffs(void)
 {
@@ -461,6 +472,9 @@ static esp_err_t init_spiffs(void)
         }
     }
     
+    // Инициализируем настройки после успешного монтирования SPIFFS
+    init_settings();
+    
     return ESP_OK;
 }
 
@@ -494,15 +508,14 @@ httpd_handle_t start_webserver(void)
     ESP_LOGI(TAG, "Web server started successfully");
     
     // Регистрация API обработчиков
-  httpd_uri_t dli_reset_uri = {
-    .uri = "/api/dli/reset",
-    .method = HTTP_POST,
-    .handler = dli_reset_handler,
-    .user_ctx = NULL
-};
-httpd_register_uri_handler(server, &dli_reset_uri);
-
+    httpd_uri_t dli_reset_uri = {
+        .uri = "/api/dli/reset",
+        .method = HTTP_POST,
+        .handler = dli_reset_handler,
+        .user_ctx = NULL
+    };
     httpd_register_uri_handler(server, &dli_reset_uri);
+
     httpd_uri_t feed_uri = {
         .uri = "/feed",
         .method = HTTP_GET,
@@ -542,6 +555,14 @@ httpd_register_uri_handler(server, &dli_reset_uri);
         .user_ctx = NULL
     };
     httpd_register_uri_handler(server, &settings_post_uri);
+
+    httpd_uri_t settings_reset_uri = {
+        .uri = "/api/settings/reset",
+        .method = HTTP_POST,
+        .handler = settings_reset_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &settings_reset_uri);
 
     httpd_uri_t ota_get_uri = {
         .uri = "/ota",

@@ -11,19 +11,9 @@
 
 static const char *LT_TAG = "LIGHT_CTRL";
 
-// Структура для хранения интервала освещенности (только здесь)
-typedef struct {
-    float lux;
-    uint32_t timestamp;
-} light_sample_t;
-
-// Параметры управления (только динамические данные)
+// Параметры управления
 typedef struct {
     float current_dli;
-    float avg_lux_last_10min;
-    light_sample_t samples[60];
-    int sample_index;
-    int sample_count;
     float total_dli_today;
     float max_lux_today;
     uint32_t last_calculation;
@@ -31,9 +21,6 @@ typedef struct {
 
 static light_control_data_t light_data = {
     .current_dli = 0.0,
-    .avg_lux_last_10min = 0.0,
-    .sample_index = 0,
-    .sample_count = 0,
     .total_dli_today = 0.0,
     .max_lux_today = 0.0,
     .last_calculation = 0
@@ -47,29 +34,16 @@ void reset_dli_data(void)
 {
     light_data.current_dli = 0.0;
     light_data.total_dli_today = 0.0;
-    light_data.sample_count = 0;
-    light_data.sample_index = 0;
     light_data.max_lux_today = 0.0;
-    memset(light_data.samples, 0, sizeof(light_data.samples));
     ESP_LOGI(LT_TAG, "DLI data reset");
 }
 
-// Инициализация управления освещением
-void init_light_control(void)
+static uint32_t get_current_time_seconds(void)
 {
-    system_settings_t *settings = get_settings();
-    ESP_LOGI(LT_TAG, "Initializing light control system");
-    ESP_LOGI(LT_TAG, "Schedule: %02d:%02d - %02d:%02d", 
-             settings->light.start_hour, settings->light.start_minute,
-             settings->light.end_hour, settings->light.end_minute);
-    ESP_LOGI(LT_TAG, "DLI target: %.1f mol/m²/day", settings->light.dli_target);
-    ESP_LOGI(LT_TAG, "Light threshold: %d lux", settings->light.light_threshold);
-    ESP_LOGI(LT_TAG, "Auto mode: %s", settings->light.auto_mode ? "ON" : "OFF");
-    
-    memset(light_data.samples, 0, sizeof(light_data.samples));
+    return (uint32_t)(esp_timer_get_time() / 1000000ULL);
 }
 
-// Проверка расписания работы (использует настройки)
+// Проверка расписания работы
 bool check_light_schedule(void)
 {
     system_settings_t *settings = get_settings();
@@ -83,62 +57,25 @@ bool check_light_schedule(void)
     return (current_minutes >= start_minutes && current_minutes < end_minutes);
 }
 
-static uint32_t get_current_time_seconds(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000000ULL);
-}
-
-// Обновление средней освещенности за 10 минут
-void update_average_light(float lux)
-{
-    uint32_t now = get_current_time_seconds();
-    
-    light_data.samples[light_data.sample_index].lux = lux;
-    light_data.samples[light_data.sample_index].timestamp = now;
-    light_data.sample_index = (light_data.sample_index + 1) % 60;
-    
-    if (light_data.sample_count < 60) {
-        light_data.sample_count++;
-    }
-    
-    float sum = 0;
-    int count = 0;
-    uint32_t cutoff = now - 600;
-    
-    for (int i = 0; i < light_data.sample_count; i++) {
-        if (light_data.samples[i].timestamp > cutoff) {
-            sum += light_data.samples[i].lux;
-            count++;
-        }
-    }
-    
-    if (count > 0) {
-        light_data.avg_lux_last_10min = sum / count;
-    }
-    
-    if (lux > light_data.max_lux_today) {
-        light_data.max_lux_today = lux;
-    }
-}
-
 // Получить состояние света (Rele 1)
 bool is_light_active(void)
 {
-    return !rele1_state;
+    return !rele1_state;  // true - реле включено (свет горит)
 }
 
 // Установить состояние Rele 1
 void set_light_active(bool active)
 {
     if (active != is_light_active()) {
-        rele1_state = !active;  // active=true -> rele1_state=false -> реле ВКЛЮЧЕНО
+        rele1_state = !active;
+        gpio_reset_pin(RELE1_PIN);
+        gpio_set_direction(RELE1_PIN, GPIO_MODE_OUTPUT);
         gpio_set_level(RELE1_PIN, rele1_state ? 1 : 0);
-        
+
         system_settings_t *settings = get_settings();
-        ESP_LOGI(LT_TAG, "💡 Light %s - Lux: %.0f, Avg10min: %.0f, DLI: %.3f/%.1f", 
+        ESP_LOGI(LT_TAG, "💡 Light %s - Lux: %.0f, DLI: %.2f/%.1f", 
                  active ? "ON" : "OFF", 
                  sensor_data.light_level,
-                 light_data.avg_lux_last_10min,
                  light_data.current_dli, 
                  settings->light.dli_target);
     }
@@ -149,51 +86,67 @@ void calculate_and_control_dli(float lux)
 {
     system_settings_t *settings = get_settings();
     
+    // Получаем текущее время для отладки
+    time_t now_time = time(NULL);
+    struct tm *timeinfo = localtime(&now_time);
+    ESP_LOGI(LT_TAG, "=== CONTROL LOOP ===");
+    ESP_LOGI(LT_TAG, "Current time: %02d:%02d:%02d", 
+             timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec);
+    ESP_LOGI(LT_TAG, "Auto mode: %s", settings->light.auto_mode ? "ON" : "OFF");
+    ESP_LOGI(LT_TAG, "Lux: %.0f, Threshold: %d", lux, settings->light.light_threshold);
+    ESP_LOGI(LT_TAG, "Current DLI: %.2f, Target DLI: %.1f", light_data.current_dli, settings->light.dli_target);
+    
     // Если автоматический режим выключен - не управляем
     if (!settings->light.auto_mode) {
+        ESP_LOGI(LT_TAG, "Auto mode OFF, exiting");
         return;
     }
     
-    uint32_t now = get_current_time_seconds();
+    uint32_t now_sec = get_current_time_seconds();
     bool in_schedule = check_light_schedule();
     bool should_be_active = false;
     
-    update_average_light(lux);
+    ESP_LOGI(LT_TAG, "In schedule: %s", in_schedule ? "YES" : "NO");
     
-    if (now - light_data.last_calculation >= 10) {
+    // Обновляем DLI каждые 10 секунд
+    if (now_sec - light_data.last_calculation >= 10) {
         float dli_increment = lux * DLI_FACTOR;
         light_data.current_dli += dli_increment;
         light_data.total_dli_today += dli_increment;
-        light_data.last_calculation = now;
+        light_data.last_calculation = now_sec;
+        ESP_LOGI(LT_TAG, "DLI increment: %.6f, New DLI: %.3f", dli_increment, light_data.current_dli);
         
-        ESP_LOGD(LT_TAG, "Lux: %.1f, DLI increment: %.6f, Total DLI: %.3f", 
-                 lux, dli_increment, light_data.current_dli);
+        if (lux > light_data.max_lux_today) {
+            light_data.max_lux_today = lux;
+        }
     }
     
+    // Логика управления
     if (in_schedule) {
-        // Включаем, если НЕ достигнут целевой DLI
-        if (light_data.current_dli < settings->light.dli_target) {
-            should_be_active = true;  // Включаем досветку
-            ESP_LOGD(LT_TAG, "DLI not reached: %.2f < %.1f, light ON", 
-                     light_data.current_dli, settings->light.dli_target);
-            
-            // Дополнительная проверка: если очень темно, тоже включаем
-            if (light_data.avg_lux_last_10min < settings->light.light_threshold) {
-                ESP_LOGD(LT_TAG, "Low light: %.0f lux (< %d), light ON", 
-                         light_data.avg_lux_last_10min, settings->light.light_threshold);
-            }
-        } else {
-            // Достигнут целевой DLI - выключаем
+        if (light_data.current_dli >= settings->light.dli_target) {
             should_be_active = false;
-            ESP_LOGD(LT_TAG, "DLI target reached: %.2f >= %.1f, light OFF", 
+            ESP_LOGI(LT_TAG, "DLI reached (%.2f >= %.1f), OFF", 
                      light_data.current_dli, settings->light.dli_target);
+        } else {
+            if (lux < settings->light.light_threshold) {
+                should_be_active = true;
+                ESP_LOGI(LT_TAG, "LOW LUX! Lux=%.0f < %d, DLI=%.2f/%.1f -> TURN ON", 
+                         lux, settings->light.light_threshold,
+                         light_data.current_dli, settings->light.dli_target);
+            } else {
+                should_be_active = false;
+                ESP_LOGI(LT_TAG, "Light sufficient: %.0f lux, DLI: %.2f/%.1f, OFF", 
+                         lux, light_data.current_dli, settings->light.dli_target);
+            }
         }
     } else {
-        // Вне рабочего времени - выключаем
         should_be_active = false;
-        ESP_LOGD(LT_TAG, "Outside schedule, light OFF");
+        ESP_LOGI(LT_TAG, "Outside schedule (%02d:%02d - %02d:%02d), OFF",
+                 settings->light.start_hour, settings->light.start_minute,
+                 settings->light.end_hour, settings->light.end_minute);
     }
     
+    ESP_LOGI(LT_TAG, "Setting light to: %s", should_be_active ? "ON" : "OFF");
     set_light_active(should_be_active);
 }
 
@@ -210,10 +163,13 @@ void reset_daily_stats(void)
         ESP_LOGI(LT_TAG, "Total DLI: %.2f mol/m²", light_data.total_dli_today);
         ESP_LOGI(LT_TAG, "Max lux: %.0f", light_data.max_lux_today);
         ESP_LOGI(LT_TAG, "Target DLI: %.1f", settings->light.dli_target);
-        ESP_LOGI(LT_TAG, "Final state: %s", is_light_active() ? "ON" : "OFF");
         ESP_LOGI(LT_TAG, "=========================");
         
-        reset_dli_data();
+        // Сбрасываем статистику нового дня
+        light_data.current_dli = 0.0;
+        light_data.total_dli_today = 0.0;
+        light_data.max_lux_today = 0.0;
+        light_data.last_calculation = get_current_time_seconds();
         
         last_day = timeinfo->tm_yday;
     }
@@ -225,11 +181,13 @@ float get_current_dli(void)
     return light_data.current_dli;
 }
 
-// Получить целевой DLI (из настроек)
+// Получить целевой DLI
 float get_dli_target(void)
 {
     system_settings_t *settings = get_settings();
-    return settings->light.dli_target;
+    float target = settings->light.dli_target;
+    ESP_LOGD(LT_TAG, "get_dli_target returning: %.1f", target);
+    return target;
 }
 
 // Задача управления освещением
@@ -237,8 +195,17 @@ void light_control_task(void *pvParameters)
 {
     ESP_LOGI(LT_TAG, "Light control task started");
     
-    init_light_control();
+    // Ждем загрузки настроек из SPIFFS (5 секунд)
+    ESP_LOGI(LT_TAG, "Waiting for settings to load...");
+    vTaskDelay(5000 / portTICK_PERIOD_MS);
+    
+    // Ждем инициализации датчика
+    vTaskDelay(2000 / portTICK_PERIOD_MS);
+    
+    // Синхронизация времени
     reset_daily_stats();
+    
+    ESP_LOGI(LT_TAG, "Starting main control loop");
     
     while (1) {
         float current_lux = 0;
@@ -252,6 +219,6 @@ void light_control_task(void *pvParameters)
         calculate_and_control_dli(current_lux);
         reset_daily_stats();
         
-        vTaskDelay(10000 / portTICK_PERIOD_MS);
+        vTaskDelay(5000 / portTICK_PERIOD_MS);
     }
 }

@@ -1,13 +1,16 @@
 #include "settings.h"
 #include "config.h"
 #include "esp_log.h"
-#include "nvs_flash.h"
-#include "nvs.h"
+#include "esp_spiffs.h"
+#include "cJSON.h"
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static const char *SETTINGS_TAG = "SETTINGS";
+static const char *CONFIG_PATH = "/spiffs/config.json";
 static system_settings_t g_settings;
-static const char* NVS_NAMESPACE = "feeder_settings";
+static bool settings_dirty = false;  // Флаг, что настройки нужно сохранить
 
 // Настройки по умолчанию
 static const system_settings_t DEFAULT_SETTINGS = {
@@ -16,7 +19,7 @@ static const system_settings_t DEFAULT_SETTINGS = {
         .start_minute = 0,
         .end_hour = 20,
         .end_minute = 0,
-        .dli_target = 12.0f,
+        .dli_target = 20.0f,
         .light_threshold = 5000,
         .auto_mode = true
     },
@@ -32,126 +35,219 @@ static const system_settings_t DEFAULT_SETTINGS = {
     }
 };
 
-void init_settings(void)
+// Отметить, что настройки изменились
+void mark_settings_dirty(void)
 {
-    ESP_LOGI(SETTINGS_TAG, "Initializing settings");
-    load_settings();
+    settings_dirty = true;
+    ESP_LOGI(SETTINGS_TAG, "Settings marked as dirty");
 }
 
-void save_settings(void)
+// Реальная запись в файл
+static void write_settings_to_file(void)
 {
-    nvs_handle_t nvs_handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs_handle);
-    
-    if (err != ESP_OK) {
-        ESP_LOGE(SETTINGS_TAG, "Error opening NVS: %s", esp_err_to_name(err));
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        ESP_LOGE(SETTINGS_TAG, "Failed to create JSON object");
         return;
     }
     
-    // Сохраняем настройки освещения
-    nvs_set_i32(nvs_handle, "light_start_h", (int32_t)g_settings.light.start_hour);
-    nvs_set_i32(nvs_handle, "light_start_m", (int32_t)g_settings.light.start_minute);
-    nvs_set_i32(nvs_handle, "light_end_h", (int32_t)g_settings.light.end_hour);
-    nvs_set_i32(nvs_handle, "light_end_m", (int32_t)g_settings.light.end_minute);
-    int32_t dli_target_int = (int32_t)(g_settings.light.dli_target * 10);
-    nvs_set_i32(nvs_handle, "light_dli_target_int", dli_target_int);
-    ESP_LOGI(SETTINGS_TAG, "Saved dli_target: %.1f (as %d)", g_settings.light.dli_target, dli_target_int);
-    nvs_set_i32(nvs_handle, "light_threshold", (int32_t)g_settings.light.light_threshold);
-    nvs_set_i8(nvs_handle, "light_auto", (int8_t)g_settings.light.auto_mode);
+    // Настройки освещения
+    cJSON *light = cJSON_CreateObject();
+    char time_str[6];
+    snprintf(time_str, sizeof(time_str), "%02d:%02d", g_settings.light.start_hour, g_settings.light.start_minute);
+    cJSON_AddStringToObject(light, "start_time", time_str);
+    snprintf(time_str, sizeof(time_str), "%02d:%02d", g_settings.light.end_hour, g_settings.light.end_minute);
+    cJSON_AddStringToObject(light, "end_time", time_str);
+    cJSON_AddNumberToObject(light, "dli_target", g_settings.light.dli_target);
+    cJSON_AddNumberToObject(light, "light_threshold", g_settings.light.light_threshold);
+    cJSON_AddBoolToObject(light, "auto_mode", g_settings.light.auto_mode);
+    cJSON_AddItemToObject(root, "light", light);
     
-    // Сохраняем настройки кормушки
-    nvs_set_i32(nvs_handle, "feed_interval", (int32_t)g_settings.feeder.feed_interval_hours);
-    nvs_set_i32(nvs_handle, "feed_duration", (int32_t)g_settings.feeder.feed_duration_sec);
-    nvs_set_i8(nvs_handle, "feed_enabled", (int8_t)g_settings.feeder.schedule_enabled);
+    // Настройки кормушки
+    cJSON *feeder = cJSON_CreateObject();
+    cJSON_AddBoolToObject(feeder, "schedule_enabled", g_settings.feeder.schedule_enabled);
+    cJSON_AddNumberToObject(feeder, "feed_interval", g_settings.feeder.feed_interval_hours);
+    cJSON_AddNumberToObject(feeder, "feed_duration", g_settings.feeder.feed_duration_sec);
+    cJSON_AddItemToObject(root, "feeder", feeder);
     
-    // Сохраняем системные настройки
-    nvs_set_str(nvs_handle, "timezone", g_settings.system.timezone);
-    nvs_set_i8(nvs_handle, "ntp_enabled", (int8_t)g_settings.system.ntp_enabled);
-    nvs_set_str(nvs_handle, "ntp_server", g_settings.system.ntp_server);
+    // Системные настройки
+    cJSON *system = cJSON_CreateObject();
+    cJSON_AddBoolToObject(system, "ntp_enabled", g_settings.system.ntp_enabled);
+    cJSON_AddStringToObject(system, "ntp_server", g_settings.system.ntp_server);
+    cJSON_AddStringToObject(system, "timezone", g_settings.system.timezone);
+    cJSON_AddItemToObject(root, "system", system);
     
-    nvs_commit(nvs_handle);
-    nvs_close(nvs_handle);
+    char *json_str = cJSON_Print(root);
+    if (json_str) {
+        FILE *f = fopen(CONFIG_PATH, "w");
+        if (f) {
+            fprintf(f, "%s", json_str);
+            fclose(f);
+            ESP_LOGI(SETTINGS_TAG, "Settings saved to %s", CONFIG_PATH);
+        } else {
+            ESP_LOGE(SETTINGS_TAG, "Failed to open file for writing: %s", CONFIG_PATH);
+        }
+        cJSON_free(json_str);
+    }
     
-    ESP_LOGI(SETTINGS_TAG, "Settings saved successfully");
+    cJSON_Delete(root);
 }
 
+// Сохранить настройки (с отложенной записью)
+void save_settings(void)
+{
+    mark_settings_dirty();
+}
+
+// Принудительная запись настроек
+void flush_settings(void)
+{
+    if (settings_dirty) {
+        write_settings_to_file();
+        settings_dirty = false;
+    }
+}
+
+// Загрузить настройки из JSON файла
 void load_settings(void)
 {
-    nvs_handle_t nvs_handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs_handle);
+    ESP_LOGI(SETTINGS_TAG, "Loading settings from %s", CONFIG_PATH);
     
-    if (err != ESP_OK) {
-        ESP_LOGW(SETTINGS_TAG, "No saved settings, using defaults");
+    struct stat st;
+    if (stat(CONFIG_PATH, &st) != 0) {
+        ESP_LOGW(SETTINGS_TAG, "Config file not found, using defaults and creating file");
+        g_settings = DEFAULT_SETTINGS;
+        write_settings_to_file();
+        return;
+    }
+    
+    FILE *f = fopen(CONFIG_PATH, "r");
+    if (!f) {
+        ESP_LOGE(SETTINGS_TAG, "Failed to open config file");
         g_settings = DEFAULT_SETTINGS;
         return;
     }
     
-    // Загружаем настройки освещения
-    int32_t temp_val = 0;
-    nvs_get_i32(nvs_handle, "light_start_h", &temp_val);
-    g_settings.light.start_hour = (int)temp_val;
+    fseek(f, 0, SEEK_END);
+    long file_size = ftell(f);
+    fseek(f, 0, SEEK_SET);
     
-    nvs_get_i32(nvs_handle, "light_start_m", &temp_val);
-    g_settings.light.start_minute = (int)temp_val;
-    
-    nvs_get_i32(nvs_handle, "light_end_h", &temp_val);
-    g_settings.light.end_hour = (int)temp_val;
-    
-    nvs_get_i32(nvs_handle, "light_end_m", &temp_val);
-    g_settings.light.end_minute = (int)temp_val;
-    
-   int32_t dli_target_int = 0;
-    err = nvs_get_i32(nvs_handle, "light_dli_target_int", &dli_target_int);
-    if (err != ESP_OK) {
-        ESP_LOGW(SETTINGS_TAG, "Failed to load dli_target (err=%d), using default: %.1f", err, DEFAULT_SETTINGS.light.dli_target);
-        g_settings.light.dli_target = DEFAULT_SETTINGS.light.dli_target;
-    } else {
-        g_settings.light.dli_target = (float)dli_target_int / 10.0f;
-        ESP_LOGI(SETTINGS_TAG, "Loaded dli_target: %.1f (from %d)", g_settings.light.dli_target, dli_target_int);
+    char *json_str = malloc(file_size + 1);
+    if (!json_str) {
+        ESP_LOGE(SETTINGS_TAG, "Failed to allocate memory");
+        fclose(f);
+        g_settings = DEFAULT_SETTINGS;
+        return;
     }
     
-    nvs_get_i32(nvs_handle, "light_threshold", &temp_val);
-    g_settings.light.light_threshold = (int)temp_val;
+    fread(json_str, 1, file_size, f);
+    json_str[file_size] = '\0';
+    fclose(f);
     
-    int8_t auto_mode = 0;
-    nvs_get_i8(nvs_handle, "light_auto", &auto_mode);
-    g_settings.light.auto_mode = (bool)auto_mode;
+    cJSON *root = cJSON_Parse(json_str);
+    free(json_str);
     
-    // Загружаем настройки кормушки
-    nvs_get_i32(nvs_handle, "feed_interval", &temp_val);
-    g_settings.feeder.feed_interval_hours = (int)temp_val;
+    if (!root) {
+        ESP_LOGE(SETTINGS_TAG, "Failed to parse JSON, using defaults");
+        g_settings = DEFAULT_SETTINGS;
+        return;
+    }
     
-    nvs_get_i32(nvs_handle, "feed_duration", &temp_val);
-    g_settings.feeder.feed_duration_sec = (int)temp_val;
+    // Парсим настройки освещения
+    cJSON *light = cJSON_GetObjectItem(root, "light");
+    if (light) {
+        char time_str[6];
+        cJSON *start_time = cJSON_GetObjectItem(light, "start_time");
+        if (start_time && cJSON_IsString(start_time)) {
+            strncpy(time_str, start_time->valuestring, sizeof(time_str) - 1);
+            time_str[sizeof(time_str) - 1] = '\0';
+            sscanf(time_str, "%d:%d", &g_settings.light.start_hour, &g_settings.light.start_minute);
+        }
+        
+        cJSON *end_time = cJSON_GetObjectItem(light, "end_time");
+        if (end_time && cJSON_IsString(end_time)) {
+            strncpy(time_str, end_time->valuestring, sizeof(time_str) - 1);
+            time_str[sizeof(time_str) - 1] = '\0';
+            sscanf(time_str, "%d:%d", &g_settings.light.end_hour, &g_settings.light.end_minute);
+        }
+        
+        cJSON *dli_target = cJSON_GetObjectItem(light, "dli_target");
+        if (dli_target && cJSON_IsNumber(dli_target)) {
+            g_settings.light.dli_target = (float)dli_target->valuedouble;
+        }
+        
+        cJSON *light_threshold = cJSON_GetObjectItem(light, "light_threshold");
+        if (light_threshold && cJSON_IsNumber(light_threshold)) {
+            g_settings.light.light_threshold = light_threshold->valueint;
+        }
+        
+        cJSON *auto_mode = cJSON_GetObjectItem(light, "auto_mode");
+        if (auto_mode && cJSON_IsBool(auto_mode)) {
+            g_settings.light.auto_mode = cJSON_IsTrue(auto_mode);
+        }
+    }
     
-    int8_t feed_enabled = 0;
-    nvs_get_i8(nvs_handle, "feed_enabled", &feed_enabled);
-    g_settings.feeder.schedule_enabled = (bool)feed_enabled;
+    // Парсим настройки кормушки
+    cJSON *feeder = cJSON_GetObjectItem(root, "feeder");
+    if (feeder) {
+        cJSON *schedule_enabled = cJSON_GetObjectItem(feeder, "schedule_enabled");
+        if (schedule_enabled && cJSON_IsBool(schedule_enabled)) {
+            g_settings.feeder.schedule_enabled = cJSON_IsTrue(schedule_enabled);
+        }
+        
+        cJSON *feed_interval = cJSON_GetObjectItem(feeder, "feed_interval");
+        if (feed_interval && cJSON_IsNumber(feed_interval)) {
+            g_settings.feeder.feed_interval_hours = feed_interval->valueint;
+        }
+        
+        cJSON *feed_duration = cJSON_GetObjectItem(feeder, "feed_duration");
+        if (feed_duration && cJSON_IsNumber(feed_duration)) {
+            g_settings.feeder.feed_duration_sec = feed_duration->valueint;
+        }
+    }
     
-    // Загружаем системные настройки
-    size_t str_len = sizeof(g_settings.system.timezone);
-    nvs_get_str(nvs_handle, "timezone", g_settings.system.timezone, &str_len);
+    // Парсим системные настройки
+    cJSON *system = cJSON_GetObjectItem(root, "system");
+    if (system) {
+        cJSON *ntp_enabled = cJSON_GetObjectItem(system, "ntp_enabled");
+        if (ntp_enabled && cJSON_IsBool(ntp_enabled)) {
+            g_settings.system.ntp_enabled = cJSON_IsTrue(ntp_enabled);
+        }
+        
+        cJSON *ntp_server = cJSON_GetObjectItem(system, "ntp_server");
+        if (ntp_server && cJSON_IsString(ntp_server)) {
+            strncpy(g_settings.system.ntp_server, ntp_server->valuestring, sizeof(g_settings.system.ntp_server) - 1);
+            g_settings.system.ntp_server[sizeof(g_settings.system.ntp_server) - 1] = '\0';
+        }
+        
+        cJSON *timezone = cJSON_GetObjectItem(system, "timezone");
+        if (timezone && cJSON_IsString(timezone)) {
+            strncpy(g_settings.system.timezone, timezone->valuestring, sizeof(g_settings.system.timezone) - 1);
+            g_settings.system.timezone[sizeof(g_settings.system.timezone) - 1] = '\0';
+        }
+    }
     
-    int8_t ntp_enabled = 0;
-    nvs_get_i8(nvs_handle, "ntp_enabled", &ntp_enabled);
-    g_settings.system.ntp_enabled = (bool)ntp_enabled;
-    
-    str_len = sizeof(g_settings.system.ntp_server);
-    nvs_get_str(nvs_handle, "ntp_server", g_settings.system.ntp_server, &str_len);
-    
-    nvs_close(nvs_handle);
+    cJSON_Delete(root);
     
     ESP_LOGI(SETTINGS_TAG, "Settings loaded successfully");
     ESP_LOGI(SETTINGS_TAG, "Light schedule: %02d:%02d - %02d:%02d, DLI target: %.1f",
              g_settings.light.start_hour, g_settings.light.start_minute,
              g_settings.light.end_hour, g_settings.light.end_minute,
              g_settings.light.dli_target);
+    
+    settings_dirty = false;
+}
+
+void init_settings(void)
+{
+    ESP_LOGI(SETTINGS_TAG, "Initializing settings");
+    load_settings();
 }
 
 void reset_to_defaults(void)
 {
     g_settings = DEFAULT_SETTINGS;
-    save_settings();
+    write_settings_to_file();
     ESP_LOGI(SETTINGS_TAG, "Settings reset to defaults");
 }
 

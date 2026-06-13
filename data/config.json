@@ -1,0 +1,19 @@
+{
+     "light": {
+        "start_time": "08:00",
+        "end_time": "20:00",
+        "dli_target": 12.0,
+        "light_threshold": 5000,
+        "auto_mode": true
+    },
+    "feeder": {
+        "schedule_enabled": false,
+        "feed_interval": 6,
+        "feed_duration": 5
+    },
+    "system": {
+        "ntp_enabled": true,
+        "ntp_server": "pool.ntp.org",
+        "timezone": "Europe/Moscow"
+    }
+}
